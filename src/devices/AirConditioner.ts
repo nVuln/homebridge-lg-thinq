@@ -642,6 +642,17 @@ export function coolModeFeatureCommandFromState(
   };
 }
 
+/**
+ * Apple Home labels a Switch service with the accessory name unless ConfiguredName is set.
+ * Set it only when absent so names the user chose in the Home app survive restarts.
+ */
+function setConfiguredNameOnce(service: Service, Characteristic: typeof import('homebridge').Characteristic, name: string) {
+  if (!service.testCharacteristic(Characteristic.ConfiguredName)) {
+    service.addOptionalCharacteristic(Characteristic.ConfiguredName);
+    service.setCharacteristic(Characteristic.ConfiguredName, name);
+  }
+}
+
 const LOW_HEATING_STEP_DELAY_MS = 3000;
 
 export type LowHeatingStep = {
@@ -944,8 +955,7 @@ export default class AirConditioner extends BaseDevice {
     this.serviceJetMode = accessory.getService('Jet Mode');
     if (this.config.ac_jet_control as boolean && this.isJetModeEnabled(device.model)) {
       this.serviceJetMode = this.serviceJetMode || accessory.addService(Switch, 'Jet Mode', 'Jet Mode');
-      this.serviceJetMode.addOptionalCharacteristic(Characteristic.ConfiguredName);
-      this.serviceJetMode.setCharacteristic(Characteristic.ConfiguredName, device.name + ' Jet Mode');
+      setConfiguredNameOnce(this.serviceJetMode, Characteristic, device.name + ' Jet Mode');
       this.serviceJetMode.getCharacteristic(Characteristic.On)
         .onSet(this.setJetModeActive.bind(this));
     } else if (this.serviceJetMode) {
@@ -965,8 +975,7 @@ export default class AirConditioner extends BaseDevice {
     this.serviceLowHeating = accessory.getService('LH Mode');
     if (this.config.ac_lh_mode as boolean) {
       this.serviceLowHeating = this.serviceLowHeating || accessory.addService(Switch, 'LH Mode', 'LH Mode');
-      this.serviceLowHeating.addOptionalCharacteristic(Characteristic.ConfiguredName);
-      this.serviceLowHeating.setCharacteristic(Characteristic.ConfiguredName, device.name + ' LH Mode');
+      setConfiguredNameOnce(this.serviceLowHeating, Characteristic, device.name + ' LH Mode');
       this.serviceLowHeating.getCharacteristic(Characteristic.On)
         .onSet(this.setLowHeatingActive.bind(this));
     } else if (this.serviceLowHeating) {
@@ -987,6 +996,7 @@ export default class AirConditioner extends BaseDevice {
     if (this.quietModeModels.includes(device.model)) {
       this.serviceQuietMode = this.serviceQuietMode || accessory.addService(Switch, 'Quiet mode', 'Quiet mode');
       this.serviceQuietMode.updateCharacteristic(Characteristic.Name, 'Quiet mode');
+      setConfiguredNameOnce(this.serviceQuietMode, Characteristic, 'Quiet mode');
       this.serviceQuietMode.getCharacteristic(Characteristic.On)
         .onSet(this.setQuietModeActive.bind(this));
     } else if (this.serviceQuietMode) {
@@ -1006,8 +1016,7 @@ export default class AirConditioner extends BaseDevice {
     this.serviceEnergySaveMode = accessory.getService('Energy save');
     if (this.energySaveModeModels.includes(device.model) && this.config.ac_energy_save as boolean) {
       this.serviceEnergySaveMode = this.serviceEnergySaveMode || accessory.addService(Switch, 'Energy save', 'Energy save');
-      this.serviceEnergySaveMode.addOptionalCharacteristic(Characteristic.ConfiguredName);
-      this.serviceEnergySaveMode.setCharacteristic(Characteristic.ConfiguredName, device.name + ' Energy save');
+      setConfiguredNameOnce(this.serviceEnergySaveMode, Characteristic, device.name + ' Energy save');
       this.serviceEnergySaveMode.getCharacteristic(Characteristic.On)
         .onSet(this.setEnergySaveActive.bind(this));
     } else if (this.serviceEnergySaveMode) {
@@ -1027,8 +1036,7 @@ export default class AirConditioner extends BaseDevice {
     this.serviceAirClean = accessory.getService('Air Purify');
     if (this.airCleanModels.includes(device.model) && this.config.ac_air_clean as boolean) {
       this.serviceAirClean = this.serviceAirClean || accessory.addService(Switch, 'Air Purify', 'Air Purify');
-      this.serviceAirClean.addOptionalCharacteristic(Characteristic.ConfiguredName);
-      this.serviceAirClean.setCharacteristic(Characteristic.ConfiguredName, device.name + ' Air Purify');
+      setConfiguredNameOnce(this.serviceAirClean, Characteristic, device.name + ' Air Purify');
       this.serviceAirClean.getCharacteristic(Characteristic.On)
         .onSet(this.setAirCleanActive.bind(this));
     } else if (this.serviceAirClean) {
