@@ -15,6 +15,7 @@ import {
   heaterCoolerCharacteristicUpdateFromState,
   humiditySensorCharacteristicUpdateFromState,
   isSwingModeEnabled,
+  lowHeatingCommandsFromState,
   modelFeatureToggleValue,
   readAirConditionerState,
   swingCommandsForMode,
@@ -37,6 +38,7 @@ const baseConfig: Config = {
   ac_led_control: false,
   ac_fan_control: false,
   ac_jet_control: false,
+  ac_lh_mode: false,
   ac_temperature_unit: 'c',
   ac_buttons: [],
   ac_air_clean: false,
@@ -420,6 +422,23 @@ describe('AirConditioner command mapping', () => {
     expect(modelFeatureToggleValue(snapshot, 'airState.wMode.jet', 'RAC_056905', ['RAC_056905'])).toBe(true);
     expect(modelFeatureToggleValue(snapshot, 'airState.wMode.jet', 'OTHER_MODEL', ['RAC_056905'])).toBeUndefined();
     expect(modelFeatureToggleValue(snapshot, 'airState.wMode.jet', 'RAC_056905', ['RAC_056905'], false)).toBeUndefined();
+  });
+
+  test('builds LH mode commands with power-on and heat-mode prerequisites', () => {
+    const lh = (value: number) => ({
+      payload: { dataKey: null, dataValue: null, dataSetList: { 'airState.wMode.lowHeating': value } },
+      command: 'Set',
+      ctrlKey: 'wModeCtrl',
+      label: 'LH mode',
+      snapshotUpdates: { 'airState.wMode.lowHeating': value },
+    });
+
+    expect(lowHeatingCommandsFromState({ isPowerOn: true, opMode: 4 }, true)).toEqual([lh(1)]);
+    expect(lowHeatingCommandsFromState({ isPowerOn: true, opMode: 0 }, true).map((s) => s.label))
+      .toEqual(['heat mode', 'LH mode']);
+    expect(lowHeatingCommandsFromState({ isPowerOn: false, opMode: 0 }, true).map((s) => s.label))
+      .toEqual(['power on', 'heat mode', 'LH mode']);
+    expect(lowHeatingCommandsFromState({ isPowerOn: false, opMode: 0 }, false)).toEqual([lh(0)]);
   });
 
   test('builds cool-mode-only feature commands', () => {
