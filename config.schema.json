@@ -184,6 +184,12 @@
             "title": "Enable separate jet control",
             "type": "boolean"
           },
+          "ac_lh_mode": {
+            "title": "Enable LH (low heating) mode switch",
+            "description": "Adds an LH Mode switch for models that expose airState.wMode.lowHeating (tested on RAC_056905). Turning it on while the unit is off or not in heat mode first powers the unit on and sets heat mode.",
+            "type": "boolean",
+            "default": false
+          },
           "ac_buttons": {
             "title": "Customize AC buttons",
             "type": "array",
@@ -322,6 +328,7 @@
                 "devices[].ac_humidity_sensor",
                 "devices[].ac_fan_control",
                 "devices[].ac_jet_control",
+                "devices[].ac_lh_mode",
                 "devices[].ac_energy_save",
                 "devices[].ac_air_clean",
                 "devices[].ac_temperature_unit",

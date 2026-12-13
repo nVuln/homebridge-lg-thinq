@@ -47,6 +47,7 @@ export type Config = {
   ac_led_control: boolean,
   ac_fan_control: boolean,
   ac_jet_control: boolean,
+  ac_lh_mode: boolean,
   ac_temperature_unit: string,
   ac_buttons: { name: string, op_mode: string }[],
   ac_air_clean: boolean,
@@ -641,6 +642,63 @@ export function coolModeFeatureCommandFromState(
   };
 }
 
+/**
+ * Apple Home labels a Switch service with the accessory name unless ConfiguredName is set.
+ * Set it only when absent so names the user chose in the Home app survive restarts.
+ */
+function setConfiguredNameOnce(service: Service, Characteristic: typeof import('homebridge').Characteristic, name: string) {
+  if (!service.testCharacteristic(Characteristic.ConfiguredName)) {
+    service.addOptionalCharacteristic(Characteristic.ConfiguredName);
+    service.setCharacteristic(Characteristic.ConfiguredName, name);
+  }
+}
+
+const LOW_HEATING_STEP_DELAY_MS = 3000;
+
+export type LowHeatingStep = {
+  label: string;
+  payload: AirConditionerCommandPayload;
+  command?: 'Set' | 'Operation';
+  ctrlKey?: string;
+  snapshotUpdates: Record<string, number>;
+};
+
+/**
+ * LH only takes effect while the unit is on and in HEAT mode, so turning it on first
+ * powers the unit on and selects HEAT when needed. Turning it off is a single command.
+ */
+export function lowHeatingCommandsFromState(
+  state: Pick<AirConditionerState, 'isPowerOn' | 'opMode'>,
+  value: CharacteristicValue,
+): LowHeatingStep[] {
+  const dataValue = normalizeBoolean(value) ? 1 : 0;
+  const steps: LowHeatingStep[] = [];
+
+  if (dataValue && !state.isPowerOn) {
+    steps.push({
+      label: 'power on',
+      payload: { dataKey: 'airState.operation', dataValue: 1 },
+      command: 'Operation',
+      snapshotUpdates: { 'airState.operation': 1 },
+    });
+  }
+  if (dataValue && state.opMode !== OpMode.HEAT) {
+    steps.push({
+      label: 'heat mode',
+      payload: { dataKey: 'airState.opMode', dataValue: OpMode.HEAT },
+      snapshotUpdates: { 'airState.opMode': OpMode.HEAT },
+    });
+  }
+  steps.push({
+    label: 'LH mode',
+    payload: { dataKey: null, dataValue: null, dataSetList: { 'airState.wMode.lowHeating': dataValue } },
+    command: 'Set',
+    ctrlKey: 'wModeCtrl',
+    snapshotUpdates: { 'airState.wMode.lowHeating': dataValue },
+  });
+  return steps;
+}
+
 export function temperatureKeepAliveCommandForDevice(
   device: Pick<Device, 'id' | 'online'>,
 ): AirConditionerKeepAliveCommand | null {
@@ -676,6 +734,7 @@ export default class AirConditioner extends BaseDevice {
 
   // more feature
   protected serviceJetMode: Service | undefined; // jet mode
+  protected serviceLowHeating: Service | undefined; // LH (low heating) mode
   protected serviceQuietMode: Service | undefined;
   protected serviceEnergySaveMode: Service | undefined;
   protected serviceAirClean: Service | undefined;
@@ -879,6 +938,7 @@ export default class AirConditioner extends BaseDevice {
 
   private setupFeatureSwitchServices(device: Device, accessory: PlatformAccessory<AccessoryContext>) {
     this.setupJetModeService(device, accessory);
+    this.setupLowHeatingService(device, accessory);
     this.setupQuietModeService(device, accessory);
     this.setupEnergySaveService(device, accessory);
     this.setupAirCleanService(device, accessory);
@@ -895,13 +955,32 @@ export default class AirConditioner extends BaseDevice {
     this.serviceJetMode = accessory.getService('Jet Mode');
     if (this.config.ac_jet_control as boolean && this.isJetModeEnabled(device.model)) {
       this.serviceJetMode = this.serviceJetMode || accessory.addService(Switch, 'Jet Mode', 'Jet Mode');
-      this.serviceJetMode.addOptionalCharacteristic(Characteristic.ConfiguredName);
-      this.serviceJetMode.setCharacteristic(Characteristic.ConfiguredName, device.name + ' Jet Mode');
+      setConfiguredNameOnce(this.serviceJetMode, Characteristic, device.name + ' Jet Mode');
       this.serviceJetMode.getCharacteristic(Characteristic.On)
         .onSet(this.setJetModeActive.bind(this));
     } else if (this.serviceJetMode) {
       accessory.removeService(this.serviceJetMode);
       this.serviceJetMode = undefined;
+    }
+  }
+
+  private setupLowHeatingService(device: Device, accessory: PlatformAccessory<AccessoryContext>) {
+    const {
+      Service: {
+        Switch,
+      },
+      Characteristic,
+    } = this.platform;
+
+    this.serviceLowHeating = accessory.getService('LH Mode');
+    if (this.config.ac_lh_mode as boolean) {
+      this.serviceLowHeating = this.serviceLowHeating || accessory.addService(Switch, 'LH Mode', 'LH Mode');
+      setConfiguredNameOnce(this.serviceLowHeating, Characteristic, device.name + ' LH Mode');
+      this.serviceLowHeating.getCharacteristic(Characteristic.On)
+        .onSet(this.setLowHeatingActive.bind(this));
+    } else if (this.serviceLowHeating) {
+      accessory.removeService(this.serviceLowHeating);
+      this.serviceLowHeating = undefined;
     }
   }
 
@@ -917,6 +996,7 @@ export default class AirConditioner extends BaseDevice {
     if (this.quietModeModels.includes(device.model)) {
       this.serviceQuietMode = this.serviceQuietMode || accessory.addService(Switch, 'Quiet mode', 'Quiet mode');
       this.serviceQuietMode.updateCharacteristic(Characteristic.Name, 'Quiet mode');
+      setConfiguredNameOnce(this.serviceQuietMode, Characteristic, 'Quiet mode');
       this.serviceQuietMode.getCharacteristic(Characteristic.On)
         .onSet(this.setQuietModeActive.bind(this));
     } else if (this.serviceQuietMode) {
@@ -936,8 +1016,7 @@ export default class AirConditioner extends BaseDevice {
     this.serviceEnergySaveMode = accessory.getService('Energy save');
     if (this.energySaveModeModels.includes(device.model) && this.config.ac_energy_save as boolean) {
       this.serviceEnergySaveMode = this.serviceEnergySaveMode || accessory.addService(Switch, 'Energy save', 'Energy save');
-      this.serviceEnergySaveMode.addOptionalCharacteristic(Characteristic.ConfiguredName);
-      this.serviceEnergySaveMode.setCharacteristic(Characteristic.ConfiguredName, device.name + ' Energy save');
+      setConfiguredNameOnce(this.serviceEnergySaveMode, Characteristic, device.name + ' Energy save');
       this.serviceEnergySaveMode.getCharacteristic(Characteristic.On)
         .onSet(this.setEnergySaveActive.bind(this));
     } else if (this.serviceEnergySaveMode) {
@@ -957,8 +1036,7 @@ export default class AirConditioner extends BaseDevice {
     this.serviceAirClean = accessory.getService('Air Purify');
     if (this.airCleanModels.includes(device.model) && this.config.ac_air_clean as boolean) {
       this.serviceAirClean = this.serviceAirClean || accessory.addService(Switch, 'Air Purify', 'Air Purify');
-      this.serviceAirClean.addOptionalCharacteristic(Characteristic.ConfiguredName);
-      this.serviceAirClean.setCharacteristic(Characteristic.ConfiguredName, device.name + ' Air Purify');
+      setConfiguredNameOnce(this.serviceAirClean, Characteristic, device.name + ' Air Purify');
       this.serviceAirClean.getCharacteristic(Characteristic.On)
         .onSet(this.setAirCleanActive.bind(this));
     } else if (this.serviceAirClean) {
@@ -1111,6 +1189,7 @@ export default class AirConditioner extends BaseDevice {
       ac_led_control: false,
       ac_fan_control: false,
       ac_jet_control: false,
+      ac_lh_mode: false,
       ac_temperature_unit: 'C',
       ac_buttons: [],
       ac_air_clean: true,
@@ -1219,6 +1298,41 @@ export default class AirConditioner extends BaseDevice {
   }
 
   /**
+   * Sets LH (low heating) mode.
+   *
+   * LG only honours `airState.wMode.lowHeating` through `wModeCtrl` with a `dataSetList`
+   * (the single dataKey/dataValue form is accepted but ignored), and only while the unit is
+   * on and in HEAT mode. Turning LH on therefore powers the unit on and selects HEAT first.
+   * The commands run in the background so the HAP handler is not blocked.
+   */
+  async setLowHeatingActive(value: CharacteristicValue) {
+    this.requireDeviceOnline();
+    const device: Device = this.accessory.context.device;
+    const steps = lowHeatingCommandsFromState(this.Status, value);
+
+    for (const step of steps) {
+      for (const [key, snapshotValue] of Object.entries(step.snapshotUpdates)) {
+        device.data.snapshot[key] = snapshotValue;
+      }
+    }
+    this.updateAccessoryCharacteristic(device);
+
+    void (async () => {
+      for (const [index, step] of steps.entries()) {
+        if (index > 0) {
+          await new Promise((resolve) => setTimeout(resolve, LOW_HEATING_STEP_DELAY_MS));
+        }
+        const accepted = await this.platform.ThinQ?.deviceControl(
+          device.id, step.payload, step.command ?? 'Set', step.ctrlKey ?? 'basicCtrl');
+        if (!accepted) {
+          this.logger.warn(`LH Mode: ${step.label} was not accepted`);
+          return;
+        }
+      }
+    })().catch((error) => this.logger.error('Error setting LH mode:', error));
+  }
+
+  /**
    * Sets the fan state of the air conditioner to either AUTO or MANUAL mode.
    *
    * @param value - The desired fan state, represented as a `CharacteristicValue`.
@@ -1280,6 +1394,7 @@ export default class AirConditioner extends BaseDevice {
     this.updateAccessoryFanV2Characteristic();
     this.updateAccessoryLedControlCharacteristic();
     this.updateAccessoryJetModeCharacteristic();
+    this.updateAccessoryLowHeatingCharacteristic();
     this.updateAccessoryquietModeModelsCharacteristic();
     this.updateAccessoryenergySaveModeModelsCharacteristic();
     this.updateAccessoryairCleanModelsCharacteristic();
@@ -1537,6 +1652,13 @@ export default class AirConditioner extends BaseDevice {
     const value = modelFeatureToggleValue(device.snapshot, 'airState.wMode.jet', device.model, this.jetModeModels);
     if (value !== undefined && this.serviceJetMode) {
       this.serviceJetMode.updateCharacteristic(this.platform.Characteristic.On, value);
+    }
+  }
+  public updateAccessoryLowHeatingCharacteristic() {
+    const value = featureToggleValue(
+      this.accessory.context.device.snapshot, 'airState.wMode.lowHeating', this.config.ac_lh_mode);
+    if (value !== undefined && this.serviceLowHeating) {
+      this.serviceLowHeating.updateCharacteristic(this.platform.Characteristic.On, value);
     }
   }
   public updateAccessoryquietModeModelsCharacteristic() {
